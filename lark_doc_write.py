@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-飞书跨租户文档写入工具 v1.0
+飞书跨租户文档写入工具 v1.1
 
 将导出稿分块写入飞书文档，避免单请求过大导致静默丢块。
 
@@ -70,7 +70,7 @@ def ser(e):
 
 def main():
     if len(sys.argv) >= 2 and sys.argv[1] in ('--version', '-V'):
-        print("lark_doc_write v1.0")
+        print("lark_doc_write v1.1")
         print(f"Python: {sys.version.split()[0]}")
         return
 

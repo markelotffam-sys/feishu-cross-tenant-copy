@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-飞书跨租户文档导出工具 v1.0
+飞书跨租户文档导出工具 v1.1
 
 将飞书文档导出为可写入另一租户的 XML 稿，处理各种跨租户兼容性问题。
 
@@ -342,7 +342,7 @@ def ser(e, parent=None):
 
 def main():
     if len(sys.argv) >= 2 and sys.argv[1] in ('--version', '-V'):
-        print("lark_doc_export v1.0")
+        print("lark_doc_export v1.1")
         print(f"Python: {sys.version.split()[0]}")
         try:
             import PIL

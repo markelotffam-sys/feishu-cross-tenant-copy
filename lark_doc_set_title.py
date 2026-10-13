@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-飞书文档标题设置工具 v1.0
+飞书文档标题设置工具 v1.1
 
 设置飞书 docx 文档的标题。跨租户誊写流程的最后一步。
 
@@ -38,7 +38,7 @@ LARK = find_lark() or os.path.expanduser("~/.npm-global/bin/lark-cli")
 
 def main():
     if len(sys.argv) >= 2 and sys.argv[1] in ('--version', '-V'):
-        print("lark_doc_set_title v1.0")
+        print("lark_doc_set_title v1.1")
         print(f"Python: {sys.version.split()[0]}")
         return
 

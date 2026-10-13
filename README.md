@@ -106,13 +106,20 @@ pip install Pillow
 
 ### 4. 确认 lark-cli 路径
 
-脚本默认 lark-cli 在 `~/.npm-global/bin/lark-cli`。如果你的安装路径不同，修改三个脚本顶部的 `LARK` 变量：
+脚本会自动探测 lark-cli 安装路径（支持 macOS / Windows），通常**不需要手动配置**。
 
-```python
-LARK = "/your/path/to/lark-cli"
+如果探测失败，设置 `LARK_CLI` 环境变量指向实际安装路径：
+
+```bash
+# macOS / Linux（bash/zsh）
+export LARK_CLI="$(which lark-cli)"
+
+# Windows CMD
+set LARK_CLI=C:\Users\你的用户名\AppData\Roaming\npm\lark-cli.cmd
+
+# Windows PowerShell
+$env:LARK_CLI = "C:\Users\你的用户名\AppData\Roaming\npm\lark-cli.cmd"
 ```
-
-或者直接用 `which lark-cli` 查看实际路径。
 
 ---
 
@@ -136,6 +143,8 @@ LARK = "/your/path/to/lark-cli"
 ---
 
 ## 使用流程
+
+> Windows 用户：若命令行中 `python3` 不可用，请改用 `python`（安装 Python 时勾选 "Add to PATH"）。下文命令均写 `python3`，两者等价。
 
 ### 第 0 步：初始化检查（首次使用必跑）
 
@@ -164,10 +173,12 @@ python3 check-env.py
 ==================================================
 ```
 
+> 注：Windows 上磁盘空间一项显示「无法检测」，属正常现象，不影响使用。
+
 **如果有 ❌**：按提示解决后重跑。常见问题：
 - lark-cli 未安装 → `npm install -g @larksuite/lark-cli`
 - 认证失败 → `lark-cli auth login`
-- lark-cli 路径不对 → 修改脚本顶部的 `LARK` 变量
+- lark-cli 路径不对 → 设置 `LARK_CLI` 环境变量（见上文「确认 lark-cli 路径」）
 
 ### 第 1 步：导出源文档
 
@@ -233,14 +244,15 @@ python3 lark_doc_set_title.py <document_id> @./output/title.txt
 用 lark-cli 回读目标文档，与源文档比对：
 
 ```bash
-# 回读目标文档
-lark-cli docs +fetch --doc "https://目标文档URL" --detail full --as user > /tmp/target.json
+# 回读源文档和目标文档（在当前目录生成两个 json）
+lark-cli docs +fetch --doc "https://源文档URL" --detail full --as user > source.json
+lark-cli docs +fetch --doc "https://目标文档URL" --detail full --as user > target.json
 
 # 比对纯文本长度
 python3 -c "
 import json, re
-src = json.load(open('/tmp/source.json'))['data']['document']['content']
-tgt = json.load(open('/tmp/target.json'))['data']['document']['content']
+src = json.load(open('source.json'))['data']['document']['content']
+tgt = json.load(open('target.json'))['data']['document']['content']
 def plain(x):
     x = re.sub(r'<[^>]+>', '', x)
     return re.sub(r'\s+', '', x)
@@ -248,6 +260,8 @@ a, b = plain(src), plain(tgt)
 print(f'源: {len(a)} 字符 / 目标: {len(b)} 字符 / 差: {len(b)-len(a)}')
 "
 ```
+
+> macOS / Linux 直接在终端运行；Windows 建议在 Git Bash 中运行本段。
 
 **判断标准**：
 - 差值 = 0 → ✅ 完美复制
