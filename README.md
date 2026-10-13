@@ -1,4 +1,4 @@
-# Feishu Cross-Tenant Document Copy — 飞书跨租户文档迁移工具
+# Feishu Cross-Tenant Document Copy — 飞书跨租户文档誊写工具
 
 将飞书文档从一个租户完整誊写到另一个租户的工具集。自动处理跨租户复制的各种兼容性问题（画板、内嵌表格、视频附件、权限限制等），确保内容尽可能完整迁移。
 
