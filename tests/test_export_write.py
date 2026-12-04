@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import _lark_path
 import lark_doc_export as ex
+import lark_doc_set_title as set_title
 
 
 class TestExportTransformations(unittest.TestCase):
@@ -77,6 +78,23 @@ class TestLarkPathWindowsPriority(unittest.TestCase):
                              [r"C:\bin\lark-cli.exe", "--version"])
             self.assertEqual(_lark_path.wrap_cmd([r"C:\npm\lark-cli.cmd", "--version"]),
                              ["cmd", "/c", r"C:\npm\lark-cli.cmd", "--version"])
+
+
+class TestSetTitleAndTokenName(unittest.TestCase):
+    def test_resolve_doc_id_supports_id_docx_and_wiki_url(self):
+        self.assertEqual(set_title.resolve_doc_id("doxcnABC123"), "doxcnABC123")
+        self.assertEqual(
+            set_title.resolve_doc_id("https://example.feishu.cn/docx/doxcnXYZ789?from=from_copylink"),
+            "doxcnXYZ789",
+        )
+        fake = mock.Mock(stdout='{"ok": true, "data": {"document": {"document_id": "doxcnWIKI99"}}}', stderr="")
+        with mock.patch.object(set_title.subprocess, "run", return_value=fake):
+            self.assertEqual(set_title.resolve_doc_id("https://example.feishu.cn/wiki/wikcnNode1"), "doxcnWIKI99")
+
+    def test_safe_token_name_avoids_prefix_collision(self):
+        a = ex.safe_token_name("img_v3_0001_aaaa")
+        b = ex.safe_token_name("img_v3_0001_bbbb")
+        self.assertNotEqual(a, b)
 
 
 if __name__ == "__main__":

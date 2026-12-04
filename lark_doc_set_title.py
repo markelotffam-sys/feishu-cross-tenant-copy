@@ -5,8 +5,8 @@
 设置飞书 docx 文档的标题。跨租户誊写流程的最后一步。
 
 用法：
-    python3 lark_doc_set_title.py <document_id> <标题文本>
-    python3 lark_doc_set_title.py <document_id> @/path/to/title.txt
+    python3 lark_doc_set_title.py <document_id或文档URL> <标题文本>
+    python3 lark_doc_set_title.py <document_id或文档URL> @/path/to/title.txt
     python3 lark_doc_set_title.py --version
 
 为什么需要这个脚本：
@@ -36,6 +36,29 @@ from _lark_path import find_lark, wrap_cmd
 LARK = find_lark() or os.path.expanduser("~/.npm-global/bin/lark-cli")
 
 
+def resolve_doc_id(doc_arg):
+    """支持直接传 document_id，或传 /docx/<id>、/wiki/<token> URL（wiki URL 自动解析真实 document_id）。"""
+    s = doc_arg.strip()
+    m_docx = re.search(r'/docx/([A-Za-z0-9_-]+)', s)
+    if m_docx:
+        return m_docx.group(1)
+    if s.startswith(('http://', 'https://')) or '/wiki/' in s:
+        r = subprocess.run(
+            wrap_cmd([LARK, 'docs', '+fetch', '--doc', s, '--detail', 'with-ids', '--as', 'user']),
+            capture_output=True, text=True, encoding='utf-8', errors='replace',
+        )
+        out = (r.stdout or '').strip() or (r.stderr or '').strip()
+        try:
+            d = json.loads(out)
+        except json.JSONDecodeError:
+            raise SystemExit(f"❌ 无法解析文档 URL 获取 document_id：\n{out[:400]}")
+        doc_id = (d.get('data') or {}).get('document', {}).get('document_id') or (d.get('data') or {}).get('document_id')
+        if not doc_id:
+            raise SystemExit(f"❌ 无法从 URL 解析 document_id：{s}\n   请直接传 docx 的 document_id")
+        return doc_id
+    return s
+
+
 def main():
     if len(sys.argv) >= 2 and sys.argv[1] in ('--version', '-V'):
         print("lark_doc_set_title v1.1")
@@ -44,7 +67,7 @@ def main():
 
     if len(sys.argv) < 3:
         raise SystemExit(__doc__)
-    doc_id, raw = sys.argv[1], sys.argv[2]
+    doc_id, raw = resolve_doc_id(sys.argv[1]), sys.argv[2]
 
     if raw.startswith('@'):
         with open(os.path.expanduser(raw[1:]), encoding='utf-8') as f:

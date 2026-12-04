@@ -1,0 +1,23 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Compile all scripts
+        run: python -W error -m py_compile _lark_path.py check-env.py lark_doc_export.py lark_doc_write.py lark_doc_set_title.py tests/test_export_write.py
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v

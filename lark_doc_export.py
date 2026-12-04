@@ -191,7 +191,10 @@ def normalize(items):
     return out
 
 
-splits = 0
+def safe_token_name(token):
+    """将资源 token 清洗为安全文件名片段，保留完整 token 避免前缀截断碰撞。"""
+    cleaned = re.sub(r'[^A-Za-z0-9_-]+', '_', str(token)).strip('_')
+    return cleaned or 'asset'
 
 
 def flatten(e, counter=None):
@@ -430,7 +433,7 @@ def main():
         if not mm:
             return tag
         token = mm.group(1)
-        p = os.path.join(assets, f'whiteboard_{token[:8]}')
+        p = os.path.join(assets, f'whiteboard_{safe_token_name(token)}')
         real = find_saved(fetch_media(token, p, whiteboard=True))
         if real:
             crop_whitespace(real)
@@ -449,7 +452,7 @@ def main():
         if not src:
             return tag
         token = src.group(1)
-        p = os.path.join(assets, f'img_{token[:8]}')
+        p = os.path.join(assets, f'img_{safe_token_name(token)}')
         real = find_saved(fetch_media(token, p))
         if real:
             return f'<img path="@{esc_attr(real)}"/>'
