@@ -173,7 +173,7 @@ python3 check-env.py
 ==================================================
 ```
 
-> 注：Windows 上磁盘空间一项显示「无法检测」，属正常现象，不影响使用。
+> 注：磁盘空间检查已使用跨平台 `shutil.disk_usage()`，Windows / macOS / Linux 均可正常显示。
 
 **如果有 ❌**：按提示解决后重跑。常见问题：
 - lark-cli 未安装 → `npm install -g @larksuite/cli`

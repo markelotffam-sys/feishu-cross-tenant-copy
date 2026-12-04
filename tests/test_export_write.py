@@ -52,6 +52,61 @@ class TestExportTransformations(unittest.TestCase):
         self.assertEqual(ex.structural_issues(out), [])
         self.assertEqual(ex.plain(out), 'ABtailC')
 
+    def test_hoist_li_tails_preserves_interleaved_order(self):
+        """豆包/Dola 交错嵌套场景：豆包 → A 组 → 待改进 → B 组 → Dola 必须严格保序。"""
+        src = (
+            '<wrap><ul>'
+            '<li>豆包'
+            '<ul><li>A1增长</li><li>A2交易</li></ul>'
+            '<p>待改进的地方</p>'
+            '<ul><li>B1反馈信号</li><li>B2生产力重心</li></ul>'
+            '</li>'
+            '<li>Dola</li>'
+            '</ul></wrap>'
+        )
+        root = ET.fromstring(src)
+        moved = ex.hoist_li_tails(root)
+        self.assertEqual(moved, 1)
+        out = ''.join(ex.ser(c) for c in list(root))
+        self.assertEqual(ex.structural_issues(out), [])
+        self.assertEqual(ex.plain(out), '豆包A1增长A2交易待改进的地方B1反馈信号B2生产力重心Dola')
+
+    def test_hoist_li_tails_deep_nesting_and_leading_block(self):
+        """多层嵌套交错以及 <li> 开头即块级元素时，仍不留空列表且严格保序。"""
+        src = (
+            '<wrap><ul>'
+            '<li>外层<ul>'
+            '<li>豆包<ul><li>A</li></ul><p>待改进</p><ul><li>B</li></ul></li>'
+            '<li><p>段首块</p><ul><li>C</li></ul></li>'
+            '</ul></li>'
+            '<li>Dola</li>'
+            '</ul></wrap>'
+        )
+        root = ET.fromstring(src)
+        ex.hoist_li_tails(root)
+        out = ''.join(ex.ser(c) for c in list(root))
+        self.assertEqual(ex.structural_issues(out), [])
+        self.assertEqual(ex.plain(out), '外层豆包A待改进B段首块CDola')
+        self.assertNotIn('<li></li>', out)
+        self.assertNotIn('<ul></ul>', out)
+
+    def test_verify_text_integrity_catches_reordering_even_with_placeholders(self):
+        """即使添加了视频占位符（长度变长），错序也必须被 verify_text_integrity 拦截。"""
+        body_raw = '<p>豆包</p><p>A组</p><p>待改进</p><p>B组</p><p>Dola</p>'
+        good_with_ph = (
+            '<p>豆包</p><p>A组</p><p>待改进</p><p>B组</p>'
+            '<p>【附件：demo.mp4（跨租户无法复制，请从源文档下载）】</p><p>Dola</p>'
+        )
+        reordered_with_ph = (
+            '<p>豆包</p><p>A组</p><p>B组</p><p>待改进</p>'
+            '<p>【附件：demo.mp4（跨租户无法复制，请从源文档下载）】</p><p>Dola</p>'
+        )
+        ok_good, _, _, _ = ex.verify_text_integrity(body_raw, good_with_ph)
+        ok_bad, msg_bad, _, _ = ex.verify_text_integrity(body_raw, reordered_with_ph)
+        self.assertTrue(ok_good)
+        self.assertFalse(ok_bad)
+        self.assertIn('顺序', msg_bad)
+
 
 class TestLarkPathWindowsPriority(unittest.TestCase):
     def test_prefers_npm_real_exe_over_path_cmd(self):

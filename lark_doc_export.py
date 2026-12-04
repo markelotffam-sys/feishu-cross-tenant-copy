@@ -244,17 +244,54 @@ def flatten(e, counter=None):
 
 
 def hoist_li_tails(root):
-    """把 <li> 里的非列表块级元素提到所属列表之外。
+    """把 <li> 里的非列表块级元素按原始文档顺序上提到所属列表之外。
 
     服务端会静默丢弃「嵌套列表之后的块」：实测
     <li><b>A</b><ul><li><b>B</b></li></ul><p>文本</p></li>
     这类结构里那个 <p> 整段消失——result=success、warnings 为空。
 
-    策略：把 li 里的所有非列表块（p/blockquote/table 等）一次性提到 li 之外，
-    只留 inline 内容和嵌套 ul/ol。顺序按原文档流保留。
+    策略（严格保序）：在每个 <li> 内扫描其子节点流，找到第一个非列表块（p/blockquote/table 等）：
+    - 该块之前的内容（inline 与嵌套 ul/ol）留在原 <li> 内（若为空则移除该空 <li>）；
+    - 从该块起之后的全部内容（包含夹在中间或跟在后面的嵌套 ul/ol、段落等）按原始顺序
+      依次上提到父列表之后；若该 <li> 后面还有兄弟 <li>，则把剩余兄弟 <li> 拆到新列表中
+      接在上提内容之后。
+
+    例如 <li>豆包<ul>A</ul><p>待改进</p><ul>B</ul></li><li>Dola</li>
+    会被拆分为 <ul><li>豆包<ul>A</ul></li></ul><p>待改进</p><ul>B</ul><ul><li>Dola</li></ul>，
+    严格保持 豆包 → A → 待改进 → B → Dola 的原始顺序。
     """
     def pmap(node):
         return {c: p for p in node.iter() for c in p}
+
+    def li_items(li):
+        items = []
+        if li.text:
+            items.append(li.text)
+        for ch in list(li):
+            tail = ch.tail
+            ch.tail = None
+            items.append(ch)
+            if tail:
+                items.append(tail)
+        return items
+
+    def to_hoisted_blocks(items):
+        blocks, inline_buf = [], []
+
+        def flush_inline():
+            nonlocal inline_buf
+            if inline_buf and not all(isinstance(x, str) and not x.strip() for x in inline_buf):
+                blocks.append(put(ET.Element('p'), inline_buf))
+            inline_buf = []
+
+        for it in items:
+            if isinstance(it, ET.Element) and it.tag in BLOCK:
+                flush_inline()
+                blocks.append(it)
+            else:
+                inline_buf.append(it)
+        flush_inline()
+        return blocks
 
     moved = 0
     while True:
@@ -264,33 +301,60 @@ def hoist_li_tails(root):
             parent = pm.get(li)
             if parent is None or parent.tag not in ('ul', 'ol'):
                 continue
-            kids = list(li)
-            tail = [k for k in kids if k.tag in BLOCK and k.tag not in ('ul', 'ol')]
-            if not tail:
+            items = li_items(li)
+            first_idx = next(
+                (i for i, it in enumerate(items)
+                 if isinstance(it, ET.Element) and it.tag in BLOCK and it.tag not in ('ul', 'ol')),
+                None,
+            )
+            if first_idx is None:
                 continue
             gp = pm.get(parent)
             if gp is None:
                 continue
-            for k in tail:
-                li.remove(k)
+
+            prefix = items[:first_idx]
+            suffix = items[first_idx:]
+            hoisted = to_hoisted_blocks(suffix)
 
             pos = list(parent).index(li)
-            insert_at = list(gp).index(parent) + 1
-            if pos == len(parent) - 1:
-                # 该 li 是本列表最后一项：直接插到列表后面，顺序不变
-                for n, k in enumerate(tail):
-                    gp.insert(insert_at + n, k)
-            else:
-                # 后面还有别的 li：在这一点把列表拆成两个，否则顺序会错
-                newul = ET.Element(parent.tag, dict(parent.attrib))
-                for k in list(parent)[pos + 1:]:
-                    parent.remove(k)
-                    newul.append(k)
-                for n, k in enumerate(tail):
-                    gp.insert(insert_at + n, k)
-                gp.insert(insert_at + len(tail), newul)
+            after_lis = list(parent)[pos + 1:]
+            for k in after_lis:
+                parent.remove(k)
 
-            moved += len(tail)
+            parent_idx = list(gp).index(parent)
+            parent_tail = parent.tail
+            parent.tail = None
+
+            prefix_empty = all(isinstance(x, str) and not x.strip() for x in prefix)
+            if prefix_empty:
+                parent.remove(li)
+            else:
+                put(li, prefix)
+
+            to_insert = list(hoisted)
+            if after_lis:
+                newul = ET.Element(parent.tag, dict(parent.attrib))
+                for k in after_lis:
+                    newul.append(k)
+                to_insert.append(newul)
+
+            if len(parent) == 0:
+                gp.remove(parent)
+                insert_at = parent_idx
+            else:
+                insert_at = parent_idx + 1
+
+            for n, blk in enumerate(to_insert):
+                gp.insert(insert_at + n, blk)
+
+            if parent_tail:
+                if to_insert:
+                    to_insert[-1].tail = (to_insert[-1].tail or '') + parent_tail
+                elif len(parent) > 0:
+                    parent.tail = parent_tail
+
+            moved += sum(1 for it in suffix if isinstance(it, ET.Element) and it.tag in BLOCK and it.tag not in ('ul', 'ol'))
             changed = True
             break          # 结构已变，重新扫描
         if not changed:
@@ -327,6 +391,38 @@ def plain(x):
                  ('&quot;', '"'), ('&#39;', "'")]:
         x = x.replace(a, b)
     return re.sub(r'\s+', '', x)
+
+
+def strip_placeholders(plain_text):
+    """移除本脚本生成的附件/画板占位符文案，便于校验原文内容与顺序。"""
+    s = re.sub(r'【附件：[^】]*（跨租户无法复制，请从源文档下载）】', '', plain_text)
+    s = re.sub(r'【画板，导出失败，token=[^】]*】', '', s)
+    return s
+
+
+def is_subsequence(needle, haystack):
+    """检查 needle 是否作为有序子序列完整出现在 haystack 中（可同时抓出丢字与错序）。"""
+    it = iter(haystack)
+    return all(ch in it for ch in needle)
+
+
+def verify_text_integrity(body_raw, final_xml):
+    """比对源稿与导出稿的纯文本内容和顺序。返回 (ok, status_msg, src_len, out_len)。"""
+    expected = re.sub(r'<whiteboard[^>]*>.*?</whiteboard>', '', body_raw, flags=re.S)
+    expected = re.sub(r'<whiteboard[^>]*/>', '', expected)
+    expected = re.sub(r'<source\b[^>]*>.*?</source>', '', expected, flags=re.S)
+    a = plain(expected)
+    b = plain(final_xml)
+    b_core = strip_placeholders(b)
+    if a == b:
+        return True, '✅ 一致', len(a), len(b)
+    if a == b_core:
+        return True, f'✅ 原文内容与顺序完全一致（另含 +{len(b) - len(b_core)} 字符占位符）', len(a), len(b)
+    if len(b_core) < len(a):
+        return False, f'❌ 内容减少 {len(a) - len(b_core)} 字符（疑似丢字，请勿直接写入）', len(a), len(b)
+    if not is_subsequence(a, b_core):
+        return False, '❌ 文本顺序错乱或发生内容替换（长度相近但顺序不一致，请勿直接写入）', len(a), len(b)
+    return True, f'⚠️ 原文保序完整，另有 +{len(b_core) - len(a)} 字符额外增量', len(a), len(b)
 
 
 def esc(s):
@@ -489,25 +585,16 @@ def main():
     with open(os.path.join(outdir, 'content.xml'), 'w', encoding='utf-8') as f:
         f.write(final + '\n')
 
-    # 校验文本完整性（扣除有意替换掉的画板内联内容）
-    expected = re.sub(r'<whiteboard[^>]*>.*?</whiteboard>', '', body_raw, flags=re.S)
-    expected = re.sub(r'<whiteboard[^>]*/>', '', expected)
-    a, b = plain(expected), plain(final)
-    text_loss = len(b) < len(a)
-    if a == b:
-        status = '✅ 一致'
-    elif text_loss:
-        status = f'❌ 内容减少 {len(a) - len(b)} 字符（疑似丢字，请勿直接写入）'
-    else:
-        status = f'⚠️ 有差异（+{len(b) - len(a)} 字符，通常为占位符增量）'
-    print(f"纯文本校验: 源 {len(a)} / 稿 {len(b)} → {status}")
+    # 校验文本完整性与顺序（扣除有意替换的画板内联及本脚本生成的占位符）
+    text_ok, status, src_len, out_len = verify_text_integrity(body_raw, final)
+    print(f"纯文本校验: 源 {src_len} / 稿 {out_len} → {status}")
 
     # 结构校验
     issues = structural_issues(final)
     print(f"结构校验: {'✅ 通过' if not issues else '❌ ' + str(len(issues)) + ' 处非法嵌套'}")
     for it in issues[:10]:
         print("   " + it)
-    if issues or text_loss:
+    if issues or not text_ok:
         sys.exit(1)
 
     # 跨租户复制不了的资源块预警
