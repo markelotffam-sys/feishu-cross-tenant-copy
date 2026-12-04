@@ -90,6 +90,29 @@ class TestExportTransformations(unittest.TestCase):
         self.assertNotIn('<li></li>', out)
         self.assertNotIn('<ul></ul>', out)
 
+    def test_hoist_li_tails_does_not_drop_inline_tail_in_normal_li(self):
+        """不含非列表块的普通 <li> 中，行内元素后的 tail 必须原样保留，不得被提前清空。"""
+        src = (
+            '<wrap><ul>'
+            '<li>hello <b>world</b> tail</li>'
+            '<li>前文<span>中段</span>后文<ul><li>子项 <code>x</code> 尾注</li></ul></li>'
+            '</ul></wrap>'
+        )
+        root = ET.fromstring(src)
+        moved = ex.hoist_li_tails(root)
+        self.assertEqual(moved, 0)
+        out = ''.join(ex.ser(c) for c in list(root))
+        self.assertEqual(out, src[len('<wrap>'):-len('</wrap>')])
+
+        # 同时覆盖：同一 <li> 既有行内元素+tail，后面又跟非列表块
+        src2 = '<wrap><ul><li>hello <b>world</b> tail<p>块段</p>尾字<ul><li>B</li></ul></li></ul></wrap>'
+        root2 = ET.fromstring(src2)
+        moved2 = ex.hoist_li_tails(root2)
+        self.assertEqual(moved2, 1)
+        out2 = ''.join(ex.ser(c) for c in list(root2))
+        self.assertEqual(ex.structural_issues(out2), [])
+        self.assertEqual(ex.plain(out2), 'helloworldtail块段尾字B')
+
     def test_verify_text_integrity_catches_reordering_even_with_placeholders(self):
         """即使添加了视频占位符（长度变长），错序也必须被 verify_text_integrity 拦截。"""
         body_raw = '<p>豆包</p><p>A组</p><p>待改进</p><p>B组</p><p>Dola</p>'

@@ -301,17 +301,18 @@ def hoist_li_tails(root):
             parent = pm.get(li)
             if parent is None or parent.tag not in ('ul', 'ol'):
                 continue
-            items = li_items(li)
-            first_idx = next(
-                (i for i, it in enumerate(items)
-                 if isinstance(it, ET.Element) and it.tag in BLOCK and it.tag not in ('ul', 'ol')),
-                None,
-            )
-            if first_idx is None:
+            # 先只读判定是否含非列表块且存在祖父节点，避免提前清空普通 <li> 子元素的 tail
+            if not any(ch.tag in BLOCK and ch.tag not in ('ul', 'ol') for ch in li):
                 continue
             gp = pm.get(parent)
             if gp is None:
                 continue
+
+            items = li_items(li)
+            first_idx = next(
+                i for i, it in enumerate(items)
+                if isinstance(it, ET.Element) and it.tag in BLOCK and it.tag not in ('ul', 'ol')
+            )
 
             prefix = items[:first_idx]
             suffix = items[first_idx:]
