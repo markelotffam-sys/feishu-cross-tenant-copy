@@ -44,7 +44,7 @@ if sys.platform == 'win32':
 
 # lark-cli 路径，按实际安装位置修改
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _lark_path import find_lark
+from _lark_path import find_lark, wrap_cmd
 LARK = find_lark() or os.path.expanduser("~/.npm-global/bin/lark-cli")
 
 BLOCK = {'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'h7', 'h8', 'h9',
@@ -56,7 +56,7 @@ DEGRADED = []   # 记录降级取回的素材
 
 def run(args):
     """执行 lark-cli。注意：成功走 stdout，失败的错误 JSON 走 stderr，两边都要认。"""
-    r = subprocess.run(args, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    r = subprocess.run(wrap_cmd(args), capture_output=True, text=True, encoding='utf-8', errors='replace')
     for stream in (r.stdout, r.stderr):
         s = (stream or '').strip()
         if s.startswith('{'):
@@ -77,13 +77,13 @@ def preflight():
         else:
             raise SystemExit(
                 f"❌ 未找到 lark-cli（路径: {LARK}）\n"
-                f"   请先安装: npm install -g @larksuite/lark-cli\n"
-                f"   或修改脚本顶部的 LARK 变量指向实际安装路径"
+                f"   请先安装: npm install -g @larksuite/cli\n"
+                f"   或设置环境变量 LARK_CLI 指向实际安装路径"
             )
 
     # 检查认证状态（auth status 直接返回认证对象，无 ok 字段）
     try:
-        r = subprocess.run([LARK, 'auth', 'status'], capture_output=True, text=True, encoding='utf-8', errors='replace')
+        r = subprocess.run(wrap_cmd([LARK, 'auth', 'status']), capture_output=True, text=True, encoding='utf-8', errors='replace')
         d = json.loads((r.stdout or r.stderr or '').strip())
     except (SystemExit, json.JSONDecodeError):
         raise SystemExit(
@@ -148,8 +148,10 @@ def crop_whitespace(path, threshold=12, pad=24):
            min(w, bbox[2]+pad), min(h, bbox[3]+pad))
     if box == (0, 0, w, h):
         return
-    out = os.path.splitext(path)[0] + "_crop.jpg"
-    im.crop(box).save(out, quality=92)
+    ext = os.path.splitext(path)[1].lower() or '.png'
+    out = os.path.splitext(path)[0] + "_crop" + ext
+    save_kwargs = {'quality': 92} if ext in ('.jpg', '.jpeg', '.webp') else {}
+    im.crop(box).save(out, **save_kwargs)
     os.replace(out, path)
 
 
@@ -168,7 +170,7 @@ def put(e, kids):
             if prev is None:
                 e.text = (e.text or '') + k
             else:
-                prev.tail = k
+                prev.tail = (prev.tail or '') + k
         else:
             k.tail = None
             e.append(k)
@@ -206,6 +208,7 @@ def flatten(e, counter=None):
     for ch in list(e):
         if isinstance(ch, ET.Element):
             tail = ch.tail
+            ch.tail = None  # 清空后再递归，避免 normalize() 把同一段 tail 重复追加
             kids.extend(flatten(ch, counter))
             if tail:
                 kids.append(tail)
@@ -327,6 +330,32 @@ def esc(s):
     return s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
 
 
+def esc_attr(s):
+    return esc(str(s)).replace('"', '&quot;')
+
+
+def replace_source_tags(xml_str):
+    """仅将包含 <source> 的 <figure> 或独立 <source> 替换为占位符，不误伤普通图片 <figure>。"""
+    def src_to_placeholder(m):
+        tag = m.group(0)
+        name = re.search(r'name="([^"]*)"', tag)
+        nm = esc(name.group(1)) if name else '附件'
+        return f'<p>【附件：{nm}（跨租户无法复制，请从源文档下载）】</p>'
+
+    def fig_to_placeholder(m):
+        block = m.group(0)
+        if not re.search(r'<source\b', block):
+            return block
+        return src_to_placeholder(m)
+
+    n_src = len(re.findall(r'<source\b[^>]*/?>', xml_str))
+    if not n_src:
+        return xml_str, 0
+    out = re.sub(r'<figure\b[^>]*>.*?</figure>', fig_to_placeholder, xml_str, flags=re.S)
+    out = re.sub(r'<source\b[^>]*/?>', src_to_placeholder, out)
+    return out, n_src
+
+
 def ser(e, parent=None):
     attrs = ''.join(f' {k}="{esc(str(v)).replace(chr(34), "&quot;")}"'
                     for k, v in e.attrib.items())
@@ -350,7 +379,7 @@ def main():
         except ImportError:
             print("Pillow: 未安装（画板白边裁剪不可用）")
         try:
-            r = subprocess.run([LARK, '--version'], capture_output=True, text=True, encoding='utf-8', errors='replace')
+            r = subprocess.run(wrap_cmd([LARK, '--version']), capture_output=True, text=True, encoding='utf-8', errors='replace')
             ver = (r.stdout or r.stderr or '').strip()
             print(f"lark-cli: {ver or '未知'}")
         except Exception:
@@ -381,13 +410,18 @@ def main():
         raise SystemExit(f"❌ 读取源文档失败 (code={code}): {msg}{hint}")
     content = res['data']['document']['content']
 
-    # 标题：先剥标签再反转义
-    raw_title = re.search(r'<title[^>]*>(.*?)</title>', content, flags=re.S).group(1)
-    title = html.unescape(re.sub(r'<[^>]+>', '', raw_title)).strip()
-
-    body = content[content.index('</title>') + len('</title>'):]
+    # 标题：先剥标签再反转义（兼容缺少 <title> 的文档）
+    m_title = re.search(r'<title[^>]*>(.*?)</title>', content, flags=re.S)
+    if m_title:
+        raw_title = m_title.group(1)
+        title = html.unescape(re.sub(r'<[^>]+>', '', raw_title)).strip()
+        body = content[m_title.end():]
+    else:
+        title = ''
+        body = content
     body_raw = body          # 转换前的原文，校验必须拿它比
-    open(os.path.join(outdir, 'title.txt'), 'w', encoding='utf-8').write(title)
+    with open(os.path.join(outdir, 'title.txt'), 'w', encoding='utf-8') as f:
+        f.write(title)
 
     # 画板 → 图片
     def wb_to_img(m):
@@ -400,9 +434,10 @@ def main():
         real = find_saved(fetch_media(token, p, whiteboard=True))
         if real:
             crop_whitespace(real)
-            return f'<img path="@{real}" name="画板.jpg"/>'
+            ext = os.path.splitext(real)[1] or '.png'
+            return f'<img path="@{esc_attr(real)}" name="画板{ext}"/>'
         print(f"  ⚠️ 画板 {token} 导出失败（画板不支持 preview 回退）", file=sys.stderr)
-        return f'<p>【画板，导出失败，token={token}】</p>'
+        return f'<p>【画板，导出失败，token={esc(token)}】</p>'
 
     body = re.sub(r'<whiteboard[^>]*>.*?</whiteboard>', wb_to_img, body, flags=re.S)
     body = re.sub(r'<whiteboard[^>]*/>', wb_to_img, body)
@@ -417,12 +452,12 @@ def main():
         p = os.path.join(assets, f'img_{token[:8]}')
         real = find_saved(fetch_media(token, p))
         if real:
-            return f'<img path="@{real}"/>'
+            return f'<img path="@{esc_attr(real)}"/>'
         print(f"  ⚠️ 图片 {token} 取回失败，保留原 token", file=sys.stderr)
         DEGRADED.append((token, 'failed'))
-        return f'<img src="{token}"/>'
+        return f'<img src="{esc_attr(token)}"/>'
 
-    body = re.sub(r'<img[^>]*/>', img_to_local, body)
+    body = re.sub(r'<img\b[^>]*/>|<img\b[^>]*></img>', img_to_local, body)
 
     # cite 规范化
     body = re.sub(r'<cite\s+doc-id="([^"]+)"[^>]*>(?:</cite>)?',
@@ -443,26 +478,25 @@ def main():
     final = ''.join(ser(c) for c in res_list)
     final = re.sub(r'^<wrap>|</wrap>$', '', final)
 
-    # <source> 视频/附件：跨租户 token 不可复用，用占位符替代
-    def src_to_placeholder(m):
-        tag = m.group(0)
-        name = re.search(r'name="([^"]*)"', tag)
-        nm = name.group(1) if name else '附件'
-        return f'<p>【附件：{nm}（跨租户无法复制，请从源文档下载）】</p>'
-    n_src = len(re.findall(r'<source[^>]*/?>', final))
+    # <source> 视频/附件：跨租户 token 不可复用，仅替换含 <source> 的块，不误伤图片 <figure>
+    final, n_src = replace_source_tags(final)
     if n_src:
-        final = re.sub(r'<figure[^>]*>.*?</figure>', src_to_placeholder, final, flags=re.S)
-        final = re.sub(r'<source[^>]*/?>', src_to_placeholder, final)
         print(f"⚠️ 替换了 {n_src} 个视频/附件为占位符（跨租户 token 不可复用）", file=sys.stderr)
 
-    open(os.path.join(outdir, 'content.xml'), 'w', encoding='utf-8').write(final + '\n')
+    with open(os.path.join(outdir, 'content.xml'), 'w', encoding='utf-8') as f:
+        f.write(final + '\n')
 
     # 校验文本完整性（扣除有意替换掉的画板内联内容）
     expected = re.sub(r'<whiteboard[^>]*>.*?</whiteboard>', '', body_raw, flags=re.S)
     expected = re.sub(r'<whiteboard[^>]*/>', '', expected)
     a, b = plain(expected), plain(final)
-    ok = (a == b)
-    status = '✅ 一致' if ok else '⚠️ 有差异'
+    text_loss = len(b) < len(a)
+    if a == b:
+        status = '✅ 一致'
+    elif text_loss:
+        status = f'❌ 内容减少 {len(a) - len(b)} 字符（疑似丢字，请勿直接写入）'
+    else:
+        status = f'⚠️ 有差异（+{len(b) - len(a)} 字符，通常为占位符增量）'
     print(f"纯文本校验: 源 {len(a)} / 稿 {len(b)} → {status}")
 
     # 结构校验
@@ -470,7 +504,7 @@ def main():
     print(f"结构校验: {'✅ 通过' if not issues else '❌ ' + str(len(issues)) + ' 处非法嵌套'}")
     for it in issues[:10]:
         print("   " + it)
-    if issues:
+    if issues or text_loss:
         sys.exit(1)
 
     # 跨租户复制不了的资源块预警

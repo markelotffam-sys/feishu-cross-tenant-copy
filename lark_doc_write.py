@@ -21,9 +21,9 @@
     （result=success、warnings 为空，只有回读比对才发现）。
     分块写入后每块独立成请求，避免触发上限。
 """
+import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -34,13 +34,13 @@ if sys.platform == 'win32':
     sys.stderr.reconfigure(encoding='utf-8', errors='replace')
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _lark_path import find_lark
+from _lark_path import find_lark, wrap_cmd
 LARK = find_lark() or os.path.expanduser("~/.npm-global/bin/lark-cli")
 VOID = {'br', 'img', 'col', 'cite', 'hr'}
 
 
 def run(args):
-    r = subprocess.run(args, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    r = subprocess.run(wrap_cmd(args), capture_output=True, text=True, encoding='utf-8', errors='replace')
     for stream in (r.stdout, r.stderr):
         s = (stream or '').strip()
         if s.startswith('{'):
@@ -69,26 +69,39 @@ def ser(e):
 
 
 def main():
-    if len(sys.argv) >= 2 and sys.argv[1] in ('--version', '-V'):
+    ap = argparse.ArgumentParser(description="将导出稿分块写入飞书文档")
+    ap.add_argument("doc", nargs="?", help="目标文档 URL 或 token")
+    ap.add_argument("src", nargs="?", help="导出稿 content.xml 路径")
+    ap.add_argument("--clear", action="store_true", help="先清空目标文档正文（会连标题一起重置）")
+    ap.add_argument("--chunk", type=int, default=120, help="每批最大顶层块数（默认 120）")
+    ap.add_argument("--maxchars", type=int, default=6000, help="每批最大字符数（默认 6000）")
+    ap.add_argument("--from-batch", type=int, default=1, help="从第 N 批开始继续写入（1 基，用于失败续传）")
+    ap.add_argument("-V", "--version", action="store_true", help="显示版本信息")
+    args = ap.parse_args()
+
+    if args.version:
         print("lark_doc_write v1.1")
         print(f"Python: {sys.version.split()[0]}")
         return
 
-    if len(sys.argv) < 3:
+    if not args.doc or not args.src:
         raise SystemExit(__doc__)
-    doc, src = sys.argv[1], sys.argv[2]
-    do_clear = '--clear' in sys.argv
-    chunk = 120
-    if '--chunk' in sys.argv:
-        chunk = int(sys.argv[sys.argv.index('--chunk') + 1])
-    maxchars = 6000
-    if '--maxchars' in sys.argv:
-        maxchars = int(sys.argv[sys.argv.index('--maxchars') + 1])
+    doc, src = args.doc, args.src
+    do_clear = args.clear
+    chunk = args.chunk
+    maxchars = args.maxchars
+    from_batch = args.from_batch
+
+    if from_batch < 1:
+        raise SystemExit("❌ --from-batch 必须 >= 1")
+    if do_clear and from_batch > 1:
+        raise SystemExit("❌ --clear 与 --from-batch > 1 不能同时使用，避免误清空已写入的前序批次")
 
     if not os.path.isfile(src):
         raise SystemExit(f"❌ 导出稿不存在: {src}\n   请先运行 lark_doc_export.py 生成")
 
-    body = open(src, encoding='utf-8').read()
+    with open(src, encoding='utf-8') as f:
+        body = f.read()
     if not body.strip():
         raise SystemExit(f"❌ 导出稿为空: {src}")
 
@@ -126,9 +139,12 @@ def main():
             raise SystemExit(f"❌ 清空目标文档失败 (code={code}): {msg}{hint}")
         print("清空:", d.get('ok'), d.get('data', {}).get('result'))
 
-    done = 0
+    if from_batch > len(batches):
+        raise SystemExit(f"❌ --from-batch {from_batch} 超出总批次数 {len(batches)}")
+
+    done = sum(len(b) for b in batches[:from_batch - 1])
     failed_batch = None
-    for n, batch in enumerate(batches, 1):
+    for n, batch in enumerate(batches[from_batch - 1:], from_batch):
         part = ''.join(batch)
         d = run([LARK, 'docs', '+update', '--doc', doc, '--command', 'append',
                  '--content', part, '--as', 'user'])
@@ -150,7 +166,7 @@ def main():
                 hint = "\n   → 当前账号对目标文档没有编辑权限"
             failed_batch = n
             raise SystemExit(f"❌ 第 {n} 批写入失败 (code={code}): {msg}{hint}\n"
-                            f"   已成功写入前 {n-1} 批，可从第 {n} 批继续")
+                            f"   已成功写入前 {n-1} 批，可加 --from-batch {n} 从第 {n} 批继续")
         done += len(batch)
 
     if failed_batch is None:

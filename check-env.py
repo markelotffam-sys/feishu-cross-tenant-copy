@@ -19,7 +19,7 @@ if sys.platform == 'win32':
     sys.stderr.reconfigure(encoding='utf-8', errors='replace')
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _lark_path import find_lark
+from _lark_path import find_lark, wrap_cmd
 LARK = find_lark() or os.path.expanduser("~/.npm-global/bin/lark-cli")
 
 def check(name, ok, detail=""):
@@ -37,17 +37,17 @@ def main():
     # 1. lark-cli
     print("【1/5】lark-cli 安装")
     if os.path.isfile(LARK):
-        r = subprocess.run([LARK, '--version'], capture_output=True, text=True, encoding='utf-8', errors='replace')
+        r = subprocess.run(wrap_cmd([LARK, '--version']), capture_output=True, text=True, encoding='utf-8', errors='replace')
         ver = (r.stdout or r.stderr or '').strip()
         all_ok &= check("lark-cli 已安装", True, ver)
     else:
         alt = shutil.which('lark-cli')
         if alt:
             all_ok &= check(f"lark-cli 不在默认路径，PATH 中有: {alt}", False,
-                          "请修改脚本顶部的 LARK 变量")
+                          "请设置 LARK_CLI 环境变量指向该路径")
         else:
             all_ok &= check("lark-cli 未安装", False,
-                          "请运行: npm install -g @larksuite/lark-cli")
+                          "请运行: npm install -g @larksuite/cli")
 
     # 2. Python
     print("\n【2/5】Python 版本")
@@ -67,7 +67,7 @@ def main():
     print("\n【4/5】lark-cli 认证")
     if os.path.isfile(LARK):
         try:
-            r = subprocess.run([LARK, 'auth', 'status'], capture_output=True, text=True, encoding='utf-8', errors='replace')
+            r = subprocess.run(wrap_cmd([LARK, 'auth', 'status']), capture_output=True, text=True, encoding='utf-8', errors='replace')
             d = json.loads((r.stdout or r.stderr or '').strip())
             user = d.get('identities', {}).get('user', {})
             avail = user.get('available', False)
@@ -85,8 +85,8 @@ def main():
     # 5. 磁盘空间
     print("\n【5/5】磁盘空间")
     try:
-        stat = os.statvfs(os.path.expanduser("~"))
-        free_mb = (stat.f_bavail * stat.f_frsize) / (1024 * 1024)
+        usage = shutil.disk_usage(os.path.expanduser("~"))
+        free_mb = usage.free / (1024 * 1024)
         ok = free_mb > 100
         all_ok &= check("磁盘空间", ok, f"{free_mb:.0f} MB 可用" + ("" if ok else "（建议 > 100MB）"))
     except Exception:
@@ -104,6 +104,7 @@ def main():
     else:
         print("  ❌ 有检查项未通过，请先解决上述问题")
     print("=" * 50)
+    sys.exit(0 if all_ok else 1)
 
 if __name__ == '__main__':
     main()

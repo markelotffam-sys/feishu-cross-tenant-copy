@@ -46,7 +46,7 @@
 #    其他: https://nodejs.org
 
 # 2. 安装 lark-cli
-npm install -g @larksuite/lark-cli
+npm install -g @larksuite/cli
 
 # 3. 安装 Python 依赖（可选）
 pip install Pillow
@@ -66,7 +66,7 @@ python3 --version     # 预期 >= 3.8
 
 ```bash
 # 安装
-npm install -g @larksuite/lark-cli
+npm install -g @larksuite/cli
 
 # 验证安装
 lark-cli --version
@@ -176,7 +176,7 @@ python3 check-env.py
 > 注：Windows 上磁盘空间一项显示「无法检测」，属正常现象，不影响使用。
 
 **如果有 ❌**：按提示解决后重跑。常见问题：
-- lark-cli 未安装 → `npm install -g @larksuite/lark-cli`
+- lark-cli 未安装 → `npm install -g @larksuite/cli`
 - 认证失败 → `lark-cli auth login`
 - lark-cli 路径不对 → 设置 `LARK_CLI` 环境变量（见上文「确认 lark-cli 路径」）
 
@@ -251,8 +251,8 @@ lark-cli docs +fetch --doc "https://目标文档URL" --detail full --as user > t
 # 比对纯文本长度
 python3 -c "
 import json, re
-src = json.load(open('source.json'))['data']['document']['content']
-tgt = json.load(open('target.json'))['data']['document']['content']
+src = json.load(open('source.json', encoding='utf-8'))['data']['document']['content']
+tgt = json.load(open('target.json', encoding='utf-8'))['data']['document']['content']
 def plain(x):
     x = re.sub(r'<[^>]+>', '', x)
     return re.sub(r'\s+', '', x)

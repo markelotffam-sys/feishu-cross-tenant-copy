@@ -32,7 +32,7 @@ if sys.platform == 'win32':
     sys.stderr.reconfigure(encoding='utf-8', errors='replace')
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _lark_path import find_lark
+from _lark_path import find_lark, wrap_cmd
 LARK = find_lark() or os.path.expanduser("~/.npm-global/bin/lark-cli")
 
 
@@ -47,7 +47,8 @@ def main():
     doc_id, raw = sys.argv[1], sys.argv[2]
 
     if raw.startswith('@'):
-        raw = open(os.path.expanduser(raw[1:]), encoding='utf-8').read()
+        with open(os.path.expanduser(raw[1:]), encoding='utf-8') as f:
+            raw = f.read()
     # 先剥标签再反转义，两步都不能少
     title = re.sub(r'<br\s*/?>', '', raw)
     title = re.sub(r'<[^>]+>', '', title)
@@ -58,9 +59,9 @@ def main():
         ensure_ascii=False,
     )
     r = subprocess.run(
-        [LARK, 'api', 'PATCH',
-         f'/open-apis/docx/v1/documents/{doc_id}/blocks/{doc_id}',
-         '--data', data, '--as', 'user'],
+        wrap_cmd([LARK, 'api', 'PATCH',
+                  f'/open-apis/docx/v1/documents/{doc_id}/blocks/{doc_id}',
+                  '--data', data, '--as', 'user']),
         capture_output=True, text=True, encoding='utf-8', errors='replace',
     )
     out = (r.stdout or '').strip() or (r.stderr or '').strip()
