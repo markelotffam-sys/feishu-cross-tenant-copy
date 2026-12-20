@@ -407,6 +407,22 @@ def is_subsequence(needle, haystack):
     return all(ch in it for ch in needle)
 
 
+def normalize_cite(xml_str):
+    """把含 doc-id 的 <cite> 规范为 <cite type="doc" doc-id="X" .../>，属性顺序不限。
+
+    保留源 cite 的 title 属性：跨租户引用在目标租户不可解析时，服务端用该 title 兜底显示，
+    否则目标文档里显示 "Unknow"（2026-12-08 个人版实测）。
+    """
+    def _norm(m):
+        attrs = m.group(1)
+        did = re.search(r'doc-id="([^"]+)"', attrs).group(1)
+        tit = re.search(r'\btitle="([^"]*)"', attrs)
+        if tit:
+            return f'<cite type="doc" doc-id="{did}" title="{tit.group(1)}"/>'
+        return f'<cite type="doc" doc-id="{did}"/>'
+    return re.sub(r'<cite\s+([^>]*?doc-id="[^"]+"[^>]*?)>(?:</cite>)?', _norm, xml_str)
+
+
 def verify_text_integrity(body_raw, final_xml):
     """比对源稿与导出稿的纯文本内容和顺序。返回 (ok, status_msg, src_len, out_len)。"""
     expected = re.sub(r'<whiteboard[^>]*>.*?</whiteboard>', '', body_raw, flags=re.S)
@@ -471,7 +487,7 @@ def ser(e, parent=None):
 
 def main():
     if len(sys.argv) >= 2 and sys.argv[1] in ('--version', '-V'):
-        print("lark_doc_export v1.1")
+        print("lark_doc_export v1.2")
         print(f"Python: {sys.version.split()[0]}")
         try:
             import PIL
@@ -559,9 +575,8 @@ def main():
 
     body = re.sub(r'<img\b[^>]*/>|<img\b[^>]*></img>', img_to_local, body)
 
-    # cite 规范化
-    body = re.sub(r'<cite\s+doc-id="([^"]+)"[^>]*>(?:</cite>)?',
-                  r'<cite type="doc" doc-id="\1"/>', body)
+    # cite 规范化（保留 title 属性兜底）
+    body = normalize_cite(body)
 
     # 清属性
     for attr in ['id', 'seq-marker', 'seq-level', 'comment-refs']:

@@ -80,7 +80,7 @@ def main():
     args = ap.parse_args()
 
     if args.version:
-        print("lark_doc_write v1.1")
+        print("lark_doc_write v1.2")
         print(f"Python: {sys.version.split()[0]}")
         return
 

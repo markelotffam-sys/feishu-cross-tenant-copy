@@ -61,7 +61,7 @@ def resolve_doc_id(doc_arg):
 
 def main():
     if len(sys.argv) >= 2 and sys.argv[1] in ('--version', '-V'):
-        print("lark_doc_set_title v1.1")
+        print("lark_doc_set_title v1.2")
         print(f"Python: {sys.version.split()[0]}")
         return
 

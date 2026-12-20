@@ -113,6 +113,40 @@ class TestExportTransformations(unittest.TestCase):
         self.assertEqual(ex.structural_issues(out2), [])
         self.assertEqual(ex.plain(out2), 'helloworldtail块段尾字B')
 
+    def test_hoist_li_tails_preserves_inline_text_around_hoisted_blocks(self):
+        """嵌套列表后的行内尾随文本、块级元素首项后的尾文本均不得丢失（2026-12-08 实测语境）。"""
+        cases = [
+            ('<wrap><ul><li>lead<ul><li>A</li></ul> tail-after <span>S</span> more<p>P</p></li><li>N</li></ul></wrap>',
+             'leadAtail-afterSmorePN'),
+            ('<wrap><ul><li><p>段首</p><ul><li>C</li></ul>尾</li><li>N</li></ul></wrap>',
+             '段首C尾N'),
+        ]
+        for src, expected in cases:
+            root = ET.fromstring(src)
+            ex.hoist_li_tails(root)
+            out = ''.join(ex.ser(c) for c in list(root))
+            self.assertEqual(ex.structural_issues(out), [])
+            self.assertEqual(ex.plain(out), expected)
+
+    def test_normalize_cite_keeps_title_fallback(self):
+        """跨租户 cite 保留 title 兜底，属性顺序不限；用户 cite 不动。"""
+        self.assertEqual(
+            ex.normalize_cite('<cite type="doc" doc-id="doxcnA" title="季度复盘"/>'),
+            '<cite type="doc" doc-id="doxcnA" title="季度复盘"/>',
+        )
+        self.assertEqual(
+            ex.normalize_cite('<cite doc-id="doxcnB"></cite>'),
+            '<cite type="doc" doc-id="doxcnB"/>',
+        )
+        self.assertEqual(
+            ex.normalize_cite('<cite title="T" doc-id="doxcnC" type="doc"/>'),
+            '<cite type="doc" doc-id="doxcnC" title="T"/>',
+        )
+        self.assertEqual(
+            ex.normalize_cite('<cite type="user" user-id="ou_1" user-name="张三"/>'),
+            '<cite type="user" user-id="ou_1" user-name="张三"/>',
+        )
+
     def test_verify_text_integrity_catches_reordering_even_with_placeholders(self):
         """即使添加了视频占位符（长度变长），错序也必须被 verify_text_integrity 拦截。"""
         body_raw = '<p>豆包</p><p>A组</p><p>待改进</p><p>B组</p><p>Dola</p>'
